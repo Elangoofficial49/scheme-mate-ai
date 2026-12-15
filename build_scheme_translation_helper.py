@@ -172,3 +172,4 @@ print("SchemeTranslationHelper written!")
 with open("build_scheme_translation_helper.py", "w", encoding="utf-8") as f:
     f.write(script_content)
 
+'''
