@@ -47,7 +47,7 @@ Entrepreneur Situation / Prompt / Speech / Voice Input
 
 - **Mobile Frontend**: Flutter (Dart) — Android / Web / Cross-Platform with Multilingual i18n (`en`, `ta`, `hi`), Voice Mic simulator, high-contrast accessible UI, and local SharedPreferences offline caching.
 - **Backend API**: Python 3.12 + FastAPI (Modular Monolith)
-- **Database**: PostgreSQL configured through `DATABASE_URL`, with SQLite fallback for local development
+- **Database**: Supabase PostgreSQL configured through `DATABASE_URL`, with SQLite fallback for local development
 - **Security & DevSecOps**: Argon2id / bcrypt password hashing, short-lived JWT Access & Refresh Token rotation, RBAC (`USER`, `ADMIN`), Security headers middleware, Rate limiting, AI prompt injection guardrails, PII masking, Github Actions CI/CD.
 - **Deployment**: Render native Python web service and externally configured PostgreSQL
 
@@ -100,18 +100,19 @@ and deploy the `main` branch.
   Flutter web app, runs Alembic migrations, and serves both the API and web app
   from one origin.
 - The backend uses the PostgreSQL database configured by `DATABASE_URL`.
-  Supply the database connection string when syncing the Blueprint, or set it
-  in the web service's Render environment. Use the provider's internal URL when
-  the database and web service share a private network; otherwise use its
-  externally accessible URL. Keep the value in Render's environment settings,
-  not in source control.
+  To use Supabase, set this to the project's PostgreSQL connection string from
+  Supabase Database Settings. Use the pooler connection string for serverless
+  or transaction-pooled deployments, and keep the value in Render's environment
+  settings rather than source control. The backend connects with SQLAlchemy, so
+  a Supabase API URL or `anon` key is not used.
 - Render generates both JWT secrets automatically.
 - GitHub Actions validates Python and Flutter code before Render auto-deploys.
 
 The web service uses a Render plan and persistent disk for uploaded documents.
 Review current plan and storage costs in Render before creating the service.
 
-AI is configured to use the local provider and MongoDB is disabled by default.
+AI is configured to use the local provider. Supabase PostgreSQL is used as the
+primary database when its connection string is configured in `DATABASE_URL`.
 To enable an external AI provider, set its API key and update `AI_PROVIDER` in
 the backend service environment. OTP email delivery uses the Brevo HTTPS API.
 In the Render Dashboard, set `BREVO_API_KEY` to a Brevo API key and

@@ -133,10 +133,9 @@ def auto_fill_profile_from_ocr(
 ):
     """
     Applies OCR-extracted document fields directly to the entrepreneur profile.
-    Automatically syncs to SQLite database and MongoDB Atlas.
+    Saves profile changes to the configured PostgreSQL database (including Supabase).
     """
     from app.models.profile import EntrepreneurProfile
-    from app.core.mongodb import sync_save_to_mongodb
 
     user_id = payload.get("sub")
     profile = db.query(EntrepreneurProfile).filter(EntrepreneurProfile.user_id == user_id).first()
@@ -193,24 +192,6 @@ def auto_fill_profile_from_ocr(
 
     db.commit()
     db.refresh(profile)
-
-    # Sync profile to MongoDB Atlas automatically
-    sync_save_to_mongodb("entrepreneur_profiles", {
-        "id": profile.id,
-        "user_id": profile.user_id,
-        "full_name": profile.full_name,
-        "age": profile.age,
-        "gender": profile.gender,
-        "state": profile.state,
-        "district": profile.district,
-        "category": profile.category,
-        "company_name": profile.company_name,
-        "business_type": profile.business_type,
-        "annual_income": profile.annual_income,
-        "certificate_type": profile.certificate_type,
-        "certificate_number": profile.certificate_number,
-        "has_udyam_registration": profile.has_udyam_registration
-    }, query_filter={"user_id": profile.user_id})
 
     AuditService.log_action(db, "PROFILE_AUTOFILL_OCR", user_id=user_id, details=f"Document: {req.document_type}, Updated: {', '.join(updated_keys)}")
 

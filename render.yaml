@@ -34,9 +34,5 @@ services:
         value: tesseract
       - key: UPLOAD_DIR
         value: /tmp/schememate-uploads
-      - key: MONGODB_URL
-        value: ""
-      - key: MONGODB_DB_NAME
-        value: schememate_ai
       - key: FLUTTER_VERSION
         value: 3.47.2

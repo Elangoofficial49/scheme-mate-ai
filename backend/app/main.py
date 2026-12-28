@@ -6,7 +6,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from app.core.config import settings
 from app.core.database import init_db, engine
-from app.core.mongodb import init_mongodb, close_mongodb, get_mongodb
 from app.security.middleware import SecurityHeadersMiddleware, RateLimitMiddleware, global_exception_handler
 from app.api.v1 import auth, profile, schemes, matching, documents, action_plan, sync, notifications, admin, financial_calculator, partner_locator, voice, assistant
 
@@ -50,11 +49,6 @@ app.include_router(assistant.router, prefix=settings.API_V1_STR)
 @app.on_event("startup")
 def startup_event():
     init_db()
-    init_mongodb()
-
-@app.on_event("shutdown")
-def shutdown_event():
-    close_mongodb()
 
 @app.get("/health")
 def health_check():
@@ -65,12 +59,10 @@ def health_check():
     except Exception:
         database_status = "unavailable"
 
-    mongo_status = "connected" if get_mongodb() is not None else "unavailable"
     return {
         "status": "healthy" if database_status == "connected" else "unhealthy",
         "timestamp": time.time(),
-        "database": database_status,
-        "mongodb": mongo_status
+        "database": database_status
     }
 
 @app.get("/ready")

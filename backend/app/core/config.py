@@ -37,12 +37,8 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     
-    # Database (PostgreSQL with fallback to SQLite for local standalone test)
+    # PostgreSQL (including Supabase) with SQLite fallback for local development
     DATABASE_URL: str = "sqlite:///./schememate.db"
-    
-    # MongoDB Connection (Local or MongoDB Atlas cluster)
-    MONGODB_URL: Optional[str] = "mongodb://localhost:27017"
-    MONGODB_DB_NAME: str = "schememate_ai"
     
     # Redis
     REDIS_URL: str = "redis://localhost:6379/0"

@@ -6,12 +6,10 @@ from typing import Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 from app.core.database import get_db
-from app.core.config import settings
 from app.models.user import User, user_roles
 from app.core.security import get_password_hash, verify_password, create_access_token, create_refresh_token, decode_refresh_token
 from app.services.audit_service import AuditService
 from app.services.email_service import EmailService
-from app.core.mongodb import sync_save_to_mongodb
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -121,18 +119,6 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)):
     # for compatibility with existing records and is never returned or logged.
     EmailService.store_otp(target_user.email, otp, expiry_minutes=15)
 
-    # Automatically insert/update user document in MongoDB Atlas
-    sync_save_to_mongodb("users", {
-        "id": target_user.id,
-        "phone": target_user.phone,
-        "email": target_user.email,
-        "full_name": target_user.full_name,
-        "role": getattr(target_user, "role", None) or getattr(req, "role", "USER"),
-        "is_verified": target_user.is_verified,
-        "hashed_password": target_user.hashed_password,
-        "created_at": str(target_user.created_at) if hasattr(target_user, "created_at") else None
-    }, query_filter={"email": target_user.email})
-
     email_result = EmailService.send_otp_email(to_email=clean_email, otp=otp, user_name=req.full_name)
 
     AuditService.log_action(db, "USER_REGISTER_INITIATED", user_id=target_user.id, details=f"Delivered: {email_result.get('delivered')}")
@@ -168,38 +154,6 @@ def login(req: LoginRequest, db: Session = Depends(get_db)):
         )
 
     user = db.query(User).filter((User.email == identifier.lower()) | (User.phone == identifier)).first()
-
-    # Dual-Sync Fallback: If user not found in SQLite, check persistent MongoDB Atlas cloud collection
-    if not user:
-        try:
-            from app.core.mongodb import mongo_manager, init_mongodb
-            if mongo_manager.sync_client is None:
-                init_mongodb()
-            if mongo_manager.sync_client is not None:
-                sync_db = mongo_manager.sync_client[settings.MONGODB_DB_NAME]
-                m_doc = sync_db["users"].find_one({
-                    "$or": [{"email": identifier.lower()}, {"phone": identifier}]
-                })
-                if m_doc and "hashed_password" in m_doc:
-                    user = User(
-                        id=m_doc.get("id", str(secrets.token_hex(16))),
-                        phone=m_doc.get("phone", identifier),
-                        email=m_doc.get("email", identifier.lower()),
-                        aadhaar_number=m_doc.get("aadhaar_number"),
-                        hashed_password=m_doc["hashed_password"],
-                        full_name=m_doc.get("full_name", "Entrepreneur"),
-                        is_active=bool(m_doc.get("is_active", 1)),
-                        is_verified=bool(m_doc.get("is_verified", 1))
-                    )
-                    try:
-                        db.add(user)
-                        db.commit()
-                        db.refresh(user)
-                    except Exception:
-                        db.rollback()
-                        user = db.query(User).filter((User.email == identifier.lower()) | (User.phone == identifier)).first()
-        except Exception as mongo_err:
-            pass
 
     clean_pwd = req.password.strip() if req.password else ""
     is_valid_pwd = bool(user and user.hashed_password and (
@@ -339,32 +293,6 @@ def forgot_password(req: ForgotPasswordRequest, db: Session = Depends(get_db)):
     clean_email = str(req.email).strip().lower()
     user = db.query(User).filter(User.email == clean_email).first()
     
-    # Check MongoDB if not found in SQLite
-    if not user:
-        try:
-            from app.core.mongodb import mongo_manager, init_mongodb
-            if mongo_manager.sync_client is None:
-                init_mongodb()
-            if mongo_manager.sync_client is not None:
-                sync_db = mongo_manager.sync_client[settings.MONGODB_DB_NAME]
-                m_doc = sync_db["users"].find_one({"email": clean_email})
-                if m_doc:
-                    user = User(
-                        id=m_doc.get("id", str(secrets.token_hex(16))),
-                        phone=m_doc.get("phone", "0000000000"),
-                        email=m_doc.get("email", clean_email),
-                        aadhaar_number=m_doc.get("aadhaar_number"),
-                        hashed_password=m_doc.get("hashed_password", get_password_hash("123456")),
-                        full_name=m_doc.get("full_name", "Entrepreneur"),
-                        is_active=bool(m_doc.get("is_active", 1)),
-                        is_verified=bool(m_doc.get("is_verified", 1))
-                    )
-                    db.add(user)
-                    db.commit()
-                    db.refresh(user)
-        except Exception:
-            db.rollback()
-
     if not user:
         raise HTTPException(
             status_code=404,
@@ -420,13 +348,6 @@ def reset_password(req: ResetPasswordRequest, db: Session = Depends(get_db)):
     user.otp_attempts = 0
     user.is_verified = True
     db.commit()
-
-    # Sync updated password to MongoDB Atlas
-    sync_save_to_mongodb("users", {
-        "email": clean_email,
-        "hashed_password": new_hash,
-        "is_verified": True
-    }, query_filter={"email": clean_email})
 
     AuditService.log_action(db, "PASSWORD_RESET_SUCCESS", user_id=user.id)
 
