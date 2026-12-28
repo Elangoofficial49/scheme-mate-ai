@@ -129,6 +129,7 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)):
             detail={
                 "code": "OTP_EMAIL_DELIVERY_FAILED",
                 "message": "Your account was saved, but we couldn't send the verification email. Please try resending the OTP later.",
+                "delivery_reason": email_result.get("reason", "unknown"),
             },
         )
 
@@ -275,6 +276,7 @@ def resend_otp(req: ResendOTPRequest, db: Session = Depends(get_db)):
             detail={
                 "code": "OTP_EMAIL_DELIVERY_FAILED",
                 "message": "We couldn't send the verification email. Please try again later.",
+                "delivery_reason": email_result.get("reason", "unknown"),
             },
         )
 
