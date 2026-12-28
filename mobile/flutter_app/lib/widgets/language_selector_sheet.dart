@@ -119,8 +119,6 @@ class _LanguageSelectorSheetState extends State<LanguageSelectorSheet> {
                             final schemeProv = Provider.of<SchemeProvider>(
                                 context,
                                 listen: false);
-                            schemeProv.fetchGeminiSuggestions(
-                                preferredLanguage: lang.code);
                             schemeProv.fetchRecommendations(
                                 preferredLanguage: lang.code);
                             Navigator.pop(context);

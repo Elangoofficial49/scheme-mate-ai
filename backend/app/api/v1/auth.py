@@ -70,76 +70,43 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)):
                     status_code=400,
                     detail={"code": "EMAIL_EXISTS", "message": "Email address is already registered. Please login."}
                 )
-        
-        # User exists but is not verified yet: safely update details and send fresh OTP
-        existing_user.phone = clean_phone
-        existing_user.email = clean_email
-        existing_user.full_name = req.full_name
-        existing_user.hashed_password = hashed_pwd
-        existing_user.email_otp = otp
-        existing_user.otp_expires_at = datetime.datetime.utcnow() + datetime.timedelta(minutes=15)
+        # Remove legacy unverified rows from the former registration flow.
+        db.delete(existing_user)
         db.commit()
-        db.refresh(existing_user)
-        target_user = existing_user
-    else:
-        # Create brand new user
-        target_user = User(
-            phone=clean_phone,
-            email=clean_email,
-            aadhaar_number=req.aadhaar_number,
-            hashed_password=hashed_pwd,
-            full_name=req.full_name,
-            is_verified=False,
-            email_otp=otp,
-            otp_expires_at=datetime.datetime.utcnow() + datetime.timedelta(minutes=15)
-        )
-        try:
-            db.add(target_user)
-            db.commit()
-            db.refresh(target_user)
-        except Exception:
-            db.rollback()
-            conflict_user = db.query(User).filter((User.phone == clean_phone) | (User.email == clean_email)).first()
-            if conflict_user and not conflict_user.is_verified:
-                conflict_user.phone = clean_phone
-                conflict_user.email = clean_email
-                conflict_user.full_name = req.full_name
-                conflict_user.hashed_password = hashed_pwd
-                conflict_user.email_otp = otp
-                conflict_user.otp_expires_at = datetime.datetime.utcnow() + datetime.timedelta(minutes=15)
-                db.commit()
-                target_user = conflict_user
-            else:
-                raise HTTPException(
-                    status_code=400,
-                    detail={"code": "REGISTRATION_ERROR", "message": "Account already exists with this phone or email. Please login."}
-                )
-
-    # Store the OTP in the service cache; the database value is retained only
-    # for compatibility with existing records and is never returned or logged.
-    EmailService.store_otp(target_user.email, otp, expiry_minutes=15)
 
     email_result = EmailService.send_otp_email(to_email=clean_email, otp=otp, user_name=req.full_name)
 
-    AuditService.log_action(db, "USER_REGISTER_INITIATED", user_id=target_user.id, details=f"Delivered: {email_result.get('delivered')}")
-
     if not email_result.get("delivered"):
+        EmailService._pending_registrations.pop(clean_phone.lower(), None)
+        EmailService._pending_registrations.pop(clean_email, None)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
                 "code": "OTP_EMAIL_DELIVERY_FAILED",
-                "message": "Your account was saved, but we couldn't send the verification email. Please try resending the OTP later.",
+                "message": "We couldn't send the verification email. Please check your email settings and try registering again.",
                 "delivery_reason": email_result.get("reason", "unknown"),
             },
         )
+
+    EmailService.store_pending_registration(
+        clean_phone,
+        clean_email,
+        {
+            "phone": clean_phone,
+            "email": clean_email,
+            "full_name": req.full_name,
+            "aadhaar_number": req.aadhaar_number,
+            "hashed_password": hashed_pwd,
+        },
+        otp,
+    )
 
     return {
         "success": True,
         "message": f"Security OTP sent to your registered email address ({clean_email})",
         "data": {
-            "user_id": target_user.id,
-            "phone": target_user.phone,
-            "email": target_user.email,
+            "phone": clean_phone,
+            "email": clean_email,
             "otp_sent": True,
             "email_delivered": True
         }
@@ -205,6 +172,32 @@ def verify_otp(req: VerifyOTPRequest, db: Session = Depends(get_db)):
     
     # 1. Query user in DB
     user = db.query(User).filter((User.phone == clean_phone) | (User.email == clean_phone.lower())).first()
+
+    if not user:
+        result, pending = EmailService.verify_pending_registration(clean_phone, entered_otp)
+        if result == "locked":
+            raise HTTPException(status_code=429, detail={"code": "OTP_LOCKED", "message": "Too many invalid OTP attempts"})
+        if result == "verified" and pending:
+            user = User(
+                phone=pending["phone"],
+                email=pending["email"],
+                aadhaar_number=pending.get("aadhaar_number"),
+                hashed_password=pending["hashed_password"],
+                full_name=pending["full_name"],
+                is_verified=True,
+                email_otp=None,
+                otp_attempts=0,
+            )
+            try:
+                db.add(user)
+                db.commit()
+                db.refresh(user)
+            except Exception:
+                db.rollback()
+                raise HTTPException(status_code=409, detail={"code": "ACCOUNT_EXISTS", "message": "An account already exists with this phone or email. Please login."})
+            AuditService.log_action(db, "EMAIL_OTP_VERIFIED", user_id=user.id)
+            return {"success": True, "message": "Email verified and account created. Redirecting to login...", "data": {"phone": user.phone}}
+        raise HTTPException(status_code=400, detail={"code": "INVALID_OTP", "message": "Invalid or expired 6-digit OTP code."})
     
     is_valid = False
     if user and user.otp_expires_at and user.otp_expires_at < datetime.datetime.utcnow():
@@ -243,32 +236,36 @@ def verify_otp(req: VerifyOTPRequest, db: Session = Depends(get_db)):
 def resend_otp(req: ResendOTPRequest, db: Session = Depends(get_db)):
     clean_phone = req.phone.strip()
     user = db.query(User).filter(User.phone == clean_phone).first()
+    pending = EmailService.get_pending_registration(clean_phone)
     
     if not user and req.email:
         clean_email = req.email.strip().lower()
         user = db.query(User).filter(User.email == clean_email).first()
+        pending = pending or EmailService.get_pending_registration(clean_email)
 
-    if not user:
+    if not user and not pending:
         raise HTTPException(
             status_code=404,
-            detail={"code": "USER_NOT_FOUND", "message": "User not found. Please create an account first."}
+            detail={"code": "USER_NOT_FOUND", "message": "Pending registration not found. Please register again."}
         )
 
-    # Generate fresh 6-digit OTP
     otp = f"{secrets.randbelow(900000) + 100000}"
-    user.email_otp = otp
-    user.otp_expires_at = datetime.datetime.utcnow() + datetime.timedelta(minutes=15)
-    user.otp_attempts = 0
-    db.commit()
+    target_email = user.email if user else pending["data"]["email"]
+    target_name = user.full_name if user else pending["data"]["full_name"]
+    email_result = EmailService.send_otp_email(to_email=target_email, otp=otp, user_name=target_name or "Entrepreneur")
 
-    # Update cache and dispatch email
-    EmailService.store_otp(user.phone, otp)
-    email_result = {"delivered": False}
-    if user.email:
-        EmailService.store_otp(user.email, otp)
-        email_result = EmailService.send_otp_email(to_email=user.email, otp=otp, user_name=user.full_name or "Entrepreneur")
-
-    AuditService.log_action(db, "OTP_RESENT", user_id=user.id, details=f"Email: {user.email}, Delivered: {email_result.get('delivered')}")
+    if email_result.get("delivered"):
+        if user:
+            user.email_otp = otp
+            user.otp_expires_at = datetime.datetime.utcnow() + datetime.timedelta(minutes=15)
+            user.otp_attempts = 0
+            db.commit()
+            EmailService.store_otp(user.phone, otp)
+            EmailService.store_otp(user.email, otp)
+            AuditService.log_action(db, "OTP_RESENT", user_id=user.id, details="Delivered: True")
+        else:
+            data = pending["data"]
+            EmailService.store_pending_registration(data["phone"], data["email"], data, otp)
 
     if not email_result.get("delivered"):
         raise HTTPException(
@@ -282,10 +279,10 @@ def resend_otp(req: ResendOTPRequest, db: Session = Depends(get_db)):
 
     return {
         "success": True,
-        "message": f"A fresh 6-digit security OTP has been sent to your email ({user.email}).",
+        "message": f"A fresh 6-digit security OTP has been sent to your email ({target_email}).",
         "data": {
-            "phone": user.phone,
-            "email": user.email,
+            "phone": user.phone if user else pending["data"]["phone"],
+            "email": target_email,
             "email_delivered": True
         }
     }

@@ -291,7 +291,6 @@ class HomeScreen extends StatelessWidget {
       onTap: () {
         localeProv.setLocale(lang.code);
         final schemeProv = Provider.of<SchemeProvider>(context, listen: false);
-        schemeProv.fetchGeminiSuggestions(preferredLanguage: lang.code);
         schemeProv.fetchRecommendations(preferredLanguage: lang.code);
       },
       borderRadius: BorderRadius.circular(10),

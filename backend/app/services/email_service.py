@@ -11,6 +11,49 @@ from app.core.logging import logger
 class EmailService:
     # In-memory OTP store: { identifier: (otp, expiry_timestamp) }
     _otp_store: Dict[str, Tuple[str, float]] = {}
+    _pending_registrations: Dict[str, dict] = {}
+
+    @classmethod
+    def store_pending_registration(
+        cls, phone: str, email: str, data: dict, otp: str, expiry_minutes: int = 15
+    ):
+        entry = {
+            "data": data,
+            "otp": otp.strip(),
+            "expires_at": time.time() + expiry_minutes * 60,
+            "attempts": 0,
+        }
+        cls._pending_registrations[phone.strip().lower()] = entry
+        cls._pending_registrations[email.strip().lower()] = entry
+
+    @classmethod
+    def get_pending_registration(cls, identifier: str):
+        key = identifier.strip().lower()
+        entry = cls._pending_registrations.get(key)
+        if entry and time.time() > entry["expires_at"]:
+            cls._remove_pending_registration(entry)
+            return None
+        return entry
+
+    @classmethod
+    def _remove_pending_registration(cls, entry: dict):
+        for key, current in list(cls._pending_registrations.items()):
+            if current is entry:
+                cls._pending_registrations.pop(key, None)
+
+    @classmethod
+    def verify_pending_registration(cls, identifier: str, otp: str):
+        entry = cls.get_pending_registration(identifier)
+        if not entry:
+            return "missing", None
+        if entry["attempts"] >= 5:
+            return "locked", None
+        if secrets.compare_digest(entry["otp"], otp.replace(" ", "").strip()):
+            data = entry["data"]
+            cls._remove_pending_registration(entry)
+            return "verified", data
+        entry["attempts"] += 1
+        return "invalid", None
 
     @classmethod
     def store_otp(cls, identifier: str, otp: str, expiry_minutes: int = 15):

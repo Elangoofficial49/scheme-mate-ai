@@ -32,7 +32,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _loadDashboardData();
+      _loadDashboardData(loadGeminiSuggestions: true);
     });
   }
 
@@ -49,7 +49,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  Future<void> _loadDashboardData() async {
+  Future<void> _loadDashboardData({bool loadGeminiSuggestions = false}) async {
     setState(() => _isLoadingProfile = true);
 
     final profileRes = await ApiClient.get("/profile");
@@ -65,12 +65,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final schemeProv = Provider.of<SchemeProvider>(context, listen: false);
       final localeProv = Provider.of<LocaleProvider>(context, listen: false);
 
-      Future.wait([
+      final requests = <Future<void>>[
         schemeProv.fetchRecommendations(
             preferredLanguage: localeProv.languageCode),
-        schemeProv.fetchGeminiSuggestions(
-            preferredLanguage: localeProv.languageCode),
-      ]).then((_) {
+      ];
+      if (loadGeminiSuggestions) {
+        requests.add(schemeProv.fetchGeminiSuggestions(
+            preferredLanguage: localeProv.languageCode));
+      }
+      Future.wait(requests).then((_) {
         if (mounted) setState(() => _isLoadingProfile = false);
       });
     }
