@@ -106,7 +106,9 @@ class EmailService:
         """
         logger.info("Sending security OTP email through Brevo")
 
-        if not settings.BREVO_API_KEY or not settings.BREVO_SENDER_EMAIL:
+        api_key = (settings.BREVO_API_KEY or "").strip()
+        sender_email = (settings.BREVO_SENDER_EMAIL or "").strip()
+        if not api_key or not sender_email:
             logger.warning("Brevo credentials are not configured; OTP delivery is disabled")
             return {"delivered": False, "reason": "brevo_not_configured"}
 
@@ -152,13 +154,13 @@ class EmailService:
             response = httpx.post(
                 "https://api.brevo.com/v3/smtp/email",
                 headers={
-                    "api-key": settings.BREVO_API_KEY,
+                    "api-key": api_key,
                     "Content-Type": "application/json",
                 },
                 json={
                     "sender": {
                         "name": "SchemeMate AI",
-                        "email": settings.BREVO_SENDER_EMAIL,
+                        "email": sender_email,
                     },
                     "to": [{"email": to_email}],
                     "subject": "Your SchemeMate AI Verification OTP",
